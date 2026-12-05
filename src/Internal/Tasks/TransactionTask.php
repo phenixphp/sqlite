@@ -5,16 +5,37 @@ declare(strict_types=1);
 namespace Phenix\Sqlite\Internal\Tasks;
 
 use PDO;
+use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
+use Phenix\Sqlite\SqliteConfig;
 
 class TransactionTask extends ConnectDatabase
 {
+    public function __construct(SqliteConfig $config, protected string $transactionId)
+    {
+        parent::__construct($config);
+    }
+
     protected function connect(): PDO
     {
-        return $GLOBALS['sqlite_connection'] ??= parent::connect();
+        if (isset($GLOBALS['sqlite_transactions'][$this->transactionId])) {
+            return $GLOBALS['sqlite_transactions'][$this->transactionId];
+        }
+
+        if (! $this instanceof BeginTransaction) {
+            $operation = match (true) {
+                $this instanceof CommitTransaction => ' to commit',
+                $this instanceof RollbackTransaction => ' to rollback',
+                default => '',
+            };
+
+            throw new SqliteTransactionException("No active transaction{$operation}");
+        }
+
+        return $GLOBALS['sqlite_transactions'][$this->transactionId] = parent::connect();
     }
 
     protected function closeConnection(): void
     {
-        $GLOBALS['sqlite_connection'] = null;
+        unset($GLOBALS['sqlite_transactions'][$this->transactionId]);
     }
 }

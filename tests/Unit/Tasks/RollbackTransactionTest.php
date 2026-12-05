@@ -22,10 +22,10 @@ class RollbackTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new RollbackTransaction($config);
+        $task = new RollbackTransaction($config, 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->isSuccess());
@@ -39,10 +39,10 @@ class RollbackTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new class ($config) extends RollbackTransaction {
+        $task = new class ($config, 'test') extends RollbackTransaction {
             protected function connect(): PDO
             {
                 throw new Exception('Error rolling back transaction');
@@ -62,7 +62,7 @@ class RollbackTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $task = new RollbackTransaction($config);
+        $task = new RollbackTransaction($config, 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->failed());

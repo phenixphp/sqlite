@@ -50,10 +50,13 @@ class ConnectionProcessor implements SqlTransientResource
 
     protected array $closeCallbacks = [];
 
+    protected string $transactionId;
+
     public function __construct(SqliteConfig $config, Worker|null $worker = null)
     {
         $this->metadata = new SqliteConnectionMetadata();
         $this->config = $config;
+        $this->transactionId = bin2hex(random_bytes(16));
         $this->lastUsedAt = time();
 
         $this->deferreds = new SplQueue();
@@ -133,7 +136,7 @@ class ConnectionProcessor implements SqlTransientResource
             $this->throwConnectionException();
         }
 
-        $execution = $this->worker->submit(new Tasks\BeginTransaction($this->config));
+        $execution = $this->worker->submit(new Tasks\BeginTransaction($this->config, $this->transactionId));
 
         /** @var Result $taskResult */
         $taskResult = $execution->await();
@@ -162,7 +165,7 @@ class ConnectionProcessor implements SqlTransientResource
             $this->throwConnectionException();
         }
 
-        $execution = $this->worker->submit(new Tasks\CommitTransaction($this->config));
+        $execution = $this->worker->submit(new Tasks\CommitTransaction($this->config, $this->transactionId));
 
         /** @var Result $taskResult */
         $taskResult = $execution->await();
@@ -191,7 +194,7 @@ class ConnectionProcessor implements SqlTransientResource
             $this->throwConnectionException();
         }
 
-        $execution = $this->worker->submit(new Tasks\RollbackTransaction($this->config));
+        $execution = $this->worker->submit(new Tasks\RollbackTransaction($this->config, $this->transactionId));
 
 
         /** @var Result $taskResult */

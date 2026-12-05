@@ -24,10 +24,10 @@ class ExecuteTransactionStatementTest extends TestCase
         $create = new ExecuteQuery($config, 'CREATE TABLE test (id INTEGER PRIMARY KEY)', []);
         $create->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new ExecuteTransactionStatement($config, 'INSERT INTO test (id) VALUES (1)', []);
+        $task = new ExecuteTransactionStatement($config, 'INSERT INTO test (id) VALUES (1)', [], 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->isSuccess());
@@ -40,10 +40,10 @@ class ExecuteTransactionStatementTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new ExecuteTransactionStatement($config, 'INVALID STATEMENT', []);
+        $task = new ExecuteTransactionStatement($config, 'INVALID STATEMENT', [], 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertFalse($result->isSuccess());
@@ -55,7 +55,7 @@ class ExecuteTransactionStatementTest extends TestCase
     public function it_fails_when_no_transaction_active(): void
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
-        $task = new ExecuteTransactionStatement($config, 'INSERT INTO test (id) VALUES (1)', []);
+        $task = new ExecuteTransactionStatement($config, 'INSERT INTO test (id) VALUES (1)', [], 'test');
 
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 

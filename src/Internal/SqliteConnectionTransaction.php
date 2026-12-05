@@ -10,6 +10,8 @@ use Phenix\Sqlite\Contracts\SqliteResult;
 use Phenix\Sqlite\Contracts\SqliteStatement;
 use Phenix\Sqlite\Contracts\SqliteTransaction;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
+use Revolt\EventLoop;
+use Throwable;
 
 class SqliteConnectionTransaction implements SqliteTransaction
 {
@@ -26,12 +28,13 @@ class SqliteConnectionTransaction implements SqliteTransaction
         private readonly SqlTransactionIsolation $isolation,
         private readonly Closure $release,
         private readonly string|null $savepointId = null,
+        private readonly self|null $parent = null,
     ) {
     }
 
     public function query(string $sql): SqliteResult
     {
-        if (! $this->active) {
+        if (! $this->isActive()) {
             $this->throwTransactionException();
         }
 
@@ -40,7 +43,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function prepare(string $sql): SqliteStatement
     {
-        if (! $this->active) {
+        if (! $this->isActive()) {
             $this->throwTransactionException();
         }
 
@@ -61,7 +64,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function beginTransaction(): SqliteTransaction
     {
-        if (! $this->active) {
+        if (! $this->isActive()) {
             $this->throwTransactionException();
         }
 
@@ -73,13 +76,14 @@ class SqliteConnectionTransaction implements SqliteTransaction
             $this->processor,
             $this->isolation,
             $this->release,
-            $savepointId
+            $savepointId,
+            $this,
         );
     }
 
     public function commit(): void
     {
-        if (! $this->active) {
+        if (! $this->isActive()) {
             $this->throwTransactionException();
         }
 
@@ -99,7 +103,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function rollback(): void
     {
-        if (! $this->active) {
+        if (! $this->isActive()) {
             $this->throwTransactionException();
         }
 
@@ -107,11 +111,18 @@ class SqliteConnectionTransaction implements SqliteTransaction
             $this->processor->query("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
             $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
         } else {
-            $this->processor->rollbackTransaction()->await();
+            try {
+                $this->processor->rollbackTransaction()->await();
+            } finally {
+                $this->active = false;
+                ($this->release)();
+            }
         }
 
         $this->active = false;
-        ($this->release)();
+        if ($this->savepointId !== null) {
+            ($this->release)();
+        }
 
         foreach ($this->onRollbackCallbacks as $callback) {
             $callback();
@@ -120,7 +131,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function isActive(): bool
     {
-        return $this->active;
+        return $this->active && ($this->parent === null || $this->parent->isActive());
     }
 
     public function getTransactionIsolation(): SqlTransactionIsolation
@@ -160,7 +171,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function close(): void
     {
-        if ($this->active) {
+        if ($this->isActive()) {
             $this->rollback();
         }
     }
@@ -168,6 +179,22 @@ class SqliteConnectionTransaction implements SqliteTransaction
     public function onClose(Closure $onClose): void
     {
         $this->processor->onClose($onClose);
+    }
+
+    public function __destruct()
+    {
+        if (! $this->active || $this->savepointId !== null) {
+            return;
+        }
+
+        $processor = $this->processor;
+        EventLoop::queue(static function () use ($processor): void {
+            try {
+                $processor->rollbackTransaction()->await();
+            } catch (Throwable) {
+                // Destructors cannot report cleanup failures to their caller.
+            }
+        });
     }
 
     protected function throwTransactionException(): never
