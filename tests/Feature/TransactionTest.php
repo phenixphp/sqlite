@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use Amp\DeferredFuture;
 use Amp\Sql\SqlTransactionIsolationLevel;
+use Error;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\Internal\SqliteConnectionTransaction;
 use Phenix\Sqlite\SqliteConnection;
@@ -18,6 +19,102 @@ use function Amp\delay;
 class TransactionTest extends TestCase
 {
     private SqliteConnection $connection;
+
+    /** @test */
+    public function it_deactivates_a_transaction_when_sqlite_has_already_rolled_it_back(): void
+    {
+        $this->connection->query('CREATE TABLE unique_values (value TEXT UNIQUE ON CONFLICT ROLLBACK)');
+        $this->connection->query("INSERT INTO unique_values VALUES ('one')");
+
+        $transaction = $this->connection->beginTransaction();
+
+        try {
+            $transaction->query("INSERT INTO unique_values VALUES ('one')");
+
+            $this->fail('Expected a constraint violation');
+        } catch (Error $exception) {
+            $this->assertStringContainsString('UNIQUE constraint failed', $exception->getMessage());
+        }
+
+        try {
+            $transaction->rollback();
+        } catch (Error $exception) {
+            $this->assertStringContainsString('transaction', strtolower($exception->getMessage()));
+        }
+
+        $this->assertFalse($transaction->isActive());
+    }
+
+    /** @test */
+    public function it_rolls_back_an_abandoned_transaction(): void
+    {
+        $transaction = $this->connection->beginTransaction();
+        $transaction->query("INSERT INTO users (name, email) VALUES ('Abandoned', 'a@example.com')");
+
+        unset($transaction);
+        delay(0.1);
+
+        $next = $this->connection->beginTransaction();
+        $next->query("INSERT INTO users (name, email) VALUES ('Saved', 'b@example.com')");
+        $next->commit();
+
+        $rows = $this->connection->query('SELECT name FROM users')->fetchRow();
+
+        $this->assertSame('Saved', $rows['name']);
+    }
+
+    /** @test */
+    public function it_keeps_the_outer_transaction_alive_while_a_savepoint_exists(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $nested = $outer->beginTransaction();
+
+        unset($outer);
+        delay(0.1);
+
+        $nested->query("INSERT INTO users (name, email) VALUES ('Nested', 'n@example.com')");
+        $nested->commit();
+
+        unset($nested);
+        delay(0.1);
+
+        $this->assertSame(0, $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count']);
+    }
+
+    /** @test */
+    public function it_marks_a_savepoint_inactive_when_the_outer_transaction_ends(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $nested = $outer->beginTransaction();
+        $outer->rollback();
+
+        $this->assertFalse($nested->isActive());
+    }
+
+    /** @test */
+    public function it_allows_rollback_after_a_failed_deferred_constraint_commit(): void
+    {
+        $this->connection->query('CREATE TABLE parent_records (id INTEGER PRIMARY KEY)');
+        $this->connection->query('CREATE TABLE child_records (parent_id INTEGER REFERENCES parent_records(id) DEFERRABLE INITIALLY DEFERRED)');
+
+        $transaction = $this->connection->beginTransaction();
+        $transaction->query('INSERT INTO child_records VALUES (123)');
+
+        try {
+            $transaction->commit();
+
+            $this->fail('Expected the deferred constraint to fail');
+        } catch (Error $exception) {
+            $this->assertStringContainsString('FOREIGN KEY constraint failed', $exception->getMessage());
+        }
+
+        $this->assertTrue($transaction->isActive());
+
+        $transaction->rollback();
+
+        $this->assertFalse($transaction->isActive());
+        $this->assertSame(0, $this->connection->query('SELECT COUNT(*) AS count FROM child_records')->fetchRow()['count']);
+    }
 
     protected function setUp(): void
     {

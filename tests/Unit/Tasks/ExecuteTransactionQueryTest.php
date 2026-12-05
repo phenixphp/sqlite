@@ -24,10 +24,10 @@ class ExecuteTransactionQueryTest extends TestCase
         $create = new ExecuteQuery($config, 'CREATE TABLE test (id INTEGER PRIMARY KEY)');
         $create->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new ExecuteTransactionQuery($config, 'SELECT * FROM test');
+        $task = new ExecuteTransactionQuery($config, 'SELECT * FROM test', 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->isSuccess());
@@ -41,10 +41,10 @@ class ExecuteTransactionQueryTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $begin = new BeginTransaction($config);
+        $begin = new BeginTransaction($config, 'test');
         $begin->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new ExecuteTransactionQuery($config, 'INVALID QUERY');
+        $task = new ExecuteTransactionQuery($config, 'INVALID QUERY', 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertFalse($result->isSuccess());
@@ -57,7 +57,7 @@ class ExecuteTransactionQueryTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $task = new ExecuteTransactionQuery($config, 'SELECT * FROM test');
+        $task = new ExecuteTransactionQuery($config, 'SELECT * FROM test', 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertFalse($result->isSuccess());

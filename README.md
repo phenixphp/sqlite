@@ -190,7 +190,9 @@ $statement->close();
 
 ### Transactions
 
-Transactions group multiple SQL operations into a single atomic unit. If any operation fails, all changes within the transaction are rolled back, ensuring data consistency.
+Transactions group multiple SQL operations into a single atomic unit. Explicitly commit or roll back each transaction. SQLite can also roll back a transaction automatically for certain errors; in that case a subsequent rollback can fail because the transaction has already ended.
+
+Each transaction uses its own SQLite connection, even when transactions share a worker. Its configured connection PRAGMAs are applied independently. An abandoned outer transaction is rolled back asynchronously when the event loop runs; explicitly closing transactions is recommended rather than relying on this cleanup.
 
 #### Basic Transaction
 

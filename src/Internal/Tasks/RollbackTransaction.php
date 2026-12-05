@@ -18,6 +18,8 @@ class RollbackTransaction extends TransactionTask
             $pdo = $this->connect();
 
             if (! $pdo->inTransaction()) {
+                $this->closeConnection();
+
                 return Result::failure(null, sprintf(
                     'No active transaction to rollback (PDO->inTransaction() = false, db = %s)',
                     $dbPath

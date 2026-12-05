@@ -28,6 +28,10 @@ class BeginTransaction extends TransactionTask
 
             return Result::success(['started' => true]);
         } catch (Throwable $e) {
+            if (! isset($pdo) || ! $pdo->inTransaction()) {
+                $this->closeConnection();
+            }
+
             return Result::failure(null, $e->getMessage() . ' [DB: ' . ($dbPath ?? 'unknown') . ']');
         }
     }

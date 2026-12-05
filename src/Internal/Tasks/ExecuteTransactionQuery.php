@@ -13,9 +13,10 @@ class ExecuteTransactionQuery extends TransactionTask
 {
     public function __construct(
         SqliteConfig $config,
-        private readonly string $sql
+        private readonly string $sql,
+        string $transactionId,
     ) {
-        parent::__construct($config);
+        parent::__construct($config, $transactionId);
     }
 
     public function run(Channel $channel, Cancellation $cancellation): Result

@@ -22,10 +22,10 @@ class CommitTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $beginTask = new BeginTransaction($config);
+        $beginTask = new BeginTransaction($config, 'test');
         $beginTask->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new CommitTransaction($config);
+        $task = new CommitTransaction($config, 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->isSuccess());
@@ -39,10 +39,10 @@ class CommitTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $beginTask = new BeginTransaction($config);
+        $beginTask = new BeginTransaction($config, 'test');
         $beginTask->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $task = new class ($config) extends CommitTransaction {
+        $task = new class ($config, 'test') extends CommitTransaction {
             protected function connect(): PDO
             {
                 throw new Exception('Error committing transaction');
@@ -62,7 +62,7 @@ class CommitTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $task = new CommitTransaction($config);
+        $task = new CommitTransaction($config, 'test');
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->failed());

@@ -14,11 +14,11 @@ class TransactionConnectionProcessor extends ConnectionProcessor
      */
     public function query(string $query): Future
     {
-        return $this->executeQuery(new ExecuteTransactionQuery($this->config, $query));
+        return $this->executeQuery(new ExecuteTransactionQuery($this->config, $query, $this->transactionId));
     }
 
     public function execute(string $sql, array $params = []): Future
     {
-        return $this->executeQuery(new Tasks\ExecuteTransactionStatement($this->config, $sql, $params));
+        return $this->executeQuery(new Tasks\ExecuteTransactionStatement($this->config, $sql, $params, $this->transactionId));
     }
 }
