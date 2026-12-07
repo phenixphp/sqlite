@@ -18,7 +18,6 @@ use Phenix\Sqlite\Contracts\SqliteTransaction;
 use Phenix\Sqlite\Internal\Exceptions\SqliteException;
 use Phenix\Sqlite\Internal\SqliteConnectionStatement;
 use Revolt\EventLoop;
-use Throwable;
 
 use function Amp\Parallel\Worker\getWorker;
 
@@ -30,8 +29,6 @@ class SqliteConnection implements SqliteConnectionContract
     private SqlTransactionIsolation $transactionIsolation = SqlTransactionIsolationLevel::Committed;
 
     private null|DeferredFuture $busy = null;
-
-    private readonly Closure $release;
 
     public static function connect(
         SqliteConfig $config,
@@ -47,11 +44,6 @@ class SqliteConnection implements SqliteConnectionContract
         private readonly Internal\ConnectionProcessor $processor,
         protected readonly SqliteConfig $config
     ) {
-        $busy = &$this->busy;
-        $this->release = static function () use (&$busy): void {
-            $busy?->complete();
-            $busy = null;
-        };
     }
 
     public function getConfig(): SqliteConfig
@@ -108,29 +100,25 @@ class SqliteConnection implements SqliteConnectionContract
 
         $this->busy = $deferred = new DeferredFuture();
 
-        $processor = new Internal\TransactionConnectionProcessor($this->config, getWorker());
-
         try {
+            $processor = new Internal\TransactionConnectionProcessor($this->config, getWorker());
             $result = $processor->beginTransaction()->await();
 
             if (! $result) {
                 throw new SqliteException('Failed to begin transaction');
             }
-        } catch (Throwable $exception) {
-            $this->busy = null;
+
+            return new Internal\SqliteConnectionTransaction(
+                $processor,
+                $this->transactionIsolation,
+            );
+        } finally {
+            if ($this->busy === $deferred) {
+                $this->busy = null;
+            }
+
             $deferred->complete();
-
-            throw $exception;
         }
-
-        $this->busy = null;
-        $deferred->complete();
-
-        return new Internal\SqliteConnectionTransaction(
-            $processor,
-            $this->transactionIsolation,
-            $this->release,
-        );
     }
 
     public function prepare(string $sql): SqliteStatement
@@ -141,24 +129,21 @@ class SqliteConnection implements SqliteConnectionContract
 
         $this->busy = $deferred = new DeferredFuture();
 
-        $processor = new Internal\ConnectionProcessor($this->config, getWorker());
-
         try {
+            $processor = new Internal\ConnectionProcessor($this->config, getWorker());
             $statement = new SqliteConnectionStatement(
                 processor: $processor,
                 sql: $sql,
                 parameterCount: $processor->countParameters($sql),
                 columnDefinitions: [],
             );
-        } catch (Throwable $exception) {
-            $this->busy = null;
+        } finally {
+            if ($this->busy === $deferred) {
+                $this->busy = null;
+            }
+
             $deferred->complete();
-
-            throw $exception;
         }
-
-        $this->busy = null;
-        $deferred->complete();
 
         return $statement;
     }

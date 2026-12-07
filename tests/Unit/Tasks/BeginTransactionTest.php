@@ -20,7 +20,7 @@ class BeginTransactionTest extends TestCase
     public function it_begins_transaction(): void
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
-        $task = new BeginTransaction($config);
+        $task = new BeginTransaction($config, 'test');
 
         $result = $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
@@ -35,7 +35,7 @@ class BeginTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $task = new class ($config) extends BeginTransaction {
+        $task = new class ($config, 'test') extends BeginTransaction {
             protected function connect(): PDO
             {
                 throw new SqliteException('Error beginning transaction');
@@ -55,10 +55,10 @@ class BeginTransactionTest extends TestCase
     {
         $config = SqliteConfig::fromPath($this->getDatabasePath());
 
-        $task = new BeginTransaction($config);
+        $task = new BeginTransaction($config, 'test');
         $task->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
-        $secondTask = new BeginTransaction($config);
+        $secondTask = new BeginTransaction($config, 'test');
         $result = $secondTask->run($this->createMock(Channel::class), $this->createMock(Cancellation::class));
 
         $this->assertTrue($result->failed());

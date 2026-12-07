@@ -6,8 +6,8 @@ namespace Phenix\Sqlite\Internal\Tasks;
 
 use Amp\Cancellation;
 use Amp\Sync\Channel;
-use PDOException;
 use Phenix\Sqlite\SqliteConfig;
+use Throwable;
 
 class ExecuteTransactionStatement extends TransactionTask
 {
@@ -20,8 +20,9 @@ class ExecuteTransactionStatement extends TransactionTask
         SqliteConfig $config,
         protected string $sql,
         protected array $params,
+        string $transactionId,
     ) {
-        parent::__construct($config);
+        parent::__construct($config, $transactionId);
     }
 
     public function run(Channel $channel, Cancellation $cancellation): Result
@@ -30,12 +31,12 @@ class ExecuteTransactionStatement extends TransactionTask
             $pdo = $this->connect();
 
             if (! $pdo->inTransaction()) {
-                return Result::failure(message: "Not in a transaction, cannot execute prepared statement: {$this->sql}");
+                return $this->transactionResult(Result::failure(message: "Not in a transaction, cannot execute prepared statement: {$this->sql}"), $pdo);
             }
 
-            return $this->execute($pdo, $this->sql, $this->params);
-        } catch (PDOException $e) {
-            return Result::failure(message: $e->getMessage());
+            return $this->transactionResult($this->execute($pdo, $this->sql, $this->params), $pdo);
+        } catch (Throwable $e) {
+            return $this->transactionResult(Result::failure(message: $e->getMessage()), $pdo ?? null);
         }
     }
 }

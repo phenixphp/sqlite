@@ -190,7 +190,17 @@ $statement->close();
 
 ### Transactions
 
-Transactions group multiple SQL operations into a single atomic unit. If any operation fails, all changes within the transaction are rolled back, ensuring data consistency.
+Transactions group multiple SQL operations into a single atomic unit. Explicitly commit or roll back each transaction. SQLite can also roll back a transaction automatically for certain errors; check `isActive()` before attempting a rollback after an error.
+
+Nested transactions use savepoints. Committing an earlier savepoint while a later one is open throws a transaction exception without closing either. Rolling back an earlier savepoint also rolls back and invalidates all later savepoints; only the explicitly rolled-back transaction's callbacks are invoked. Closing the outer transaction invalidates its remaining savepoints.
+
+Use the transaction API instead of transaction-control SQL (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, or `RELEASE`) on a managed transaction. Statements prepared from a transaction become closed when that transaction ends or is discarded.
+
+Creating or closing transactions concurrently on the same transaction is not supported: overlapping operations throw a transaction exception before issuing SQL.
+
+While a savepoint rollback is in progress, new queries and prepared-statement executions on that transaction are rejected. Queries already in progress finish before the rollback starts; independent transactions are unaffected.
+
+Each transaction uses its own SQLite connection, even when transactions share a worker. Its configured connection PRAGMAs are applied independently. An abandoned outer transaction is rolled back asynchronously when the event loop runs; explicitly closing transactions is recommended rather than relying on this cleanup.
 
 #### Basic Transaction
 
@@ -207,7 +217,9 @@ try {
 
     $transaction->commit();
 } catch (\Throwable $e) {
-    $transaction->rollback();
+    if ($transaction->isActive()) {
+        $transaction->rollback();
+    }
 
     throw $e;
 }
@@ -228,7 +240,9 @@ try {
 
     $transaction->commit();
 } catch (\Throwable $e) {
-    $transaction->rollback();
+    if ($transaction->isActive()) {
+        $transaction->rollback();
+    }
 
     throw $e;
 }

@@ -16,7 +16,7 @@ class TestCase extends AsyncTestCase
     {
         parent::setUp();
 
-        $GLOBALS['sqlite_connection'] = null;
+        $GLOBALS['sqlite_transactions'] = [];
     }
 
     protected function tearDown(): void
@@ -27,9 +27,7 @@ class TestCase extends AsyncTestCase
             unlink($this->databasePath);
         }
 
-        if (isset($GLOBALS['sqlite_connection'])) {
-            $GLOBALS['sqlite_connection'] = null;
-        }
+        $GLOBALS['sqlite_transactions'] = [];
     }
 
     protected function getDatabasePath(): string

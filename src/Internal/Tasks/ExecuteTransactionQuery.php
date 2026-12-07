@@ -13,9 +13,10 @@ class ExecuteTransactionQuery extends TransactionTask
 {
     public function __construct(
         SqliteConfig $config,
-        private readonly string $sql
+        private readonly string $sql,
+        string $transactionId,
     ) {
-        parent::__construct($config);
+        parent::__construct($config, $transactionId);
     }
 
     public function run(Channel $channel, Cancellation $cancellation): Result
@@ -24,12 +25,12 @@ class ExecuteTransactionQuery extends TransactionTask
             $pdo = $this->connect();
 
             if (! $pdo->inTransaction()) {
-                return Result::failure(null, 'Not in a transaction - cannot execute transaction query');
+                return $this->transactionResult(Result::failure(null, 'Not in a transaction - cannot execute transaction query'), $pdo);
             }
 
-            return $this->query($pdo, $this->sql);
+            return $this->transactionResult($this->query($pdo, $this->sql), $pdo);
         } catch (Throwable $e) {
-            return Result::failure(null, $e->getMessage());
+            return $this->transactionResult(Result::failure(null, $e->getMessage()), $pdo ?? null);
         }
     }
 }
