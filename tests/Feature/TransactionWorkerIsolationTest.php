@@ -15,6 +15,47 @@ use function Amp\Parallel\Worker\getWorker;
 class TransactionWorkerIsolationTest extends TestCase
 {
     /** @test */
+    public function it_keeps_transactions_on_different_files_independent_when_one_closes(): void
+    {
+        $a = $this->getDatabasePath();
+        $b = "{$a}.other";
+        $pdoA = new PDO("sqlite:{$a}");
+        $pdoB = new PDO("sqlite:{$b}");
+        $pdoA->exec('CREATE TABLE entries (value TEXT)');
+        $pdoB->exec('CREATE TABLE entries (value TEXT)');
+
+        try {
+            $worker = getWorker();
+
+            $first = new TransactionConnectionProcessor(SqliteConfig::fromPath($a), $worker);
+            $second = new TransactionConnectionProcessor(SqliteConfig::fromPath($b), $worker);
+
+            $first->beginTransaction()->await();
+            $second->beginTransaction()->await();
+
+            $first->query("INSERT INTO entries VALUES ('first')")->await();
+            $second->query("INSERT INTO entries VALUES ('second')")->await();
+
+            $first->commitTransaction()->await();
+
+            $this->assertSame('second', $second->query('SELECT value FROM entries')->await()->fetchRow()['value']);
+
+            $second->query("INSERT INTO entries VALUES ('after-first')")->await();
+            $second->commitTransaction()->await();
+
+            $this->assertSame(['first'], $pdoA->query('SELECT value FROM entries')->fetchAll(PDO::FETCH_COLUMN));
+            $this->assertSame(['second', 'after-first'], $pdoB->query('SELECT value FROM entries ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN));
+        } finally {
+            $pdoA = null;
+            $pdoB = null;
+
+            if (file_exists($b)) {
+                unlink($b);
+            }
+        }
+    }
+
+    /** @test */
     public function it_isolates_transactions_after_sqlite_rolls_one_back(): void
     {
         $a = $this->getDatabasePath();

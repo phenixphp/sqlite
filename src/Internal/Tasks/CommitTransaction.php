@@ -20,23 +20,23 @@ class CommitTransaction extends TransactionTask
             if (! $pdo->inTransaction()) {
                 $this->closeConnection();
 
-                return Result::failure(null, sprintf(
+                return $this->transactionResult(Result::failure(null, sprintf(
                     'No active transaction to commit (db = %s)',
                     $dbPath
-                ));
+                )), $pdo);
             }
 
             $pdo->commit();
 
             $this->closeConnection();
 
-            return Result::success(['committed' => true]);
+            return $this->transactionResult(Result::success(['committed' => true]), $pdo);
         } catch (Throwable $e) {
             if (! isset($pdo) || ! $pdo->inTransaction()) {
                 $this->closeConnection();
             }
 
-            return Result::failure(null, $e->getMessage() . ' [DB: ' . ($dbPath ?? 'unknown') . ']');
+            return $this->transactionResult(Result::failure(null, $e->getMessage() . ' [DB: ' . ($dbPath ?? 'unknown') . ']'), $pdo ?? null);
         }
     }
 }

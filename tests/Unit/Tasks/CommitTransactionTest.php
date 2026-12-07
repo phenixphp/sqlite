@@ -68,4 +68,23 @@ class CommitTransactionTest extends TestCase
         $this->assertTrue($result->failed());
         $this->assertStringContainsString('No active transaction to commit', $result->message() ?? '');
     }
+
+    /** @test */
+    public function it_reports_inactive_when_sqlite_rolled_back_before_commit(): void
+    {
+        $config = SqliteConfig::fromPath($this->getDatabasePath());
+        $channel = $this->createMock(Channel::class);
+        $cancellation = $this->createMock(Cancellation::class);
+
+        (new BeginTransaction($config, 'already-rolled-back'))->run($channel, $cancellation);
+
+        $pdo = $GLOBALS['sqlite_transactions']['already-rolled-back'];
+        $pdo->exec('ROLLBACK');
+
+        $result = (new CommitTransaction($config, 'already-rolled-back'))->run($channel, $cancellation);
+
+        $this->assertTrue($result->failed());
+        $this->assertFalse($result->transactionActive());
+        $this->assertArrayNotHasKey('already-rolled-back', $GLOBALS['sqlite_transactions']);
+    }
 }

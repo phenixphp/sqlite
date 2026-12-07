@@ -31,12 +31,12 @@ class ExecuteTransactionStatement extends TransactionTask
             $pdo = $this->connect();
 
             if (! $pdo->inTransaction()) {
-                return Result::failure(message: "Not in a transaction, cannot execute prepared statement: {$this->sql}");
+                return $this->transactionResult(Result::failure(message: "Not in a transaction, cannot execute prepared statement: {$this->sql}"), $pdo);
             }
 
-            return $this->execute($pdo, $this->sql, $this->params);
+            return $this->transactionResult($this->execute($pdo, $this->sql, $this->params), $pdo);
         } catch (Throwable $e) {
-            return Result::failure(message: $e->getMessage());
+            return $this->transactionResult(Result::failure(message: $e->getMessage()), $pdo ?? null);
         }
     }
 }

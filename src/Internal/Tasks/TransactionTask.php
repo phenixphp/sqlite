@@ -7,6 +7,7 @@ namespace Phenix\Sqlite\Internal\Tasks;
 use PDO;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\SqliteConfig;
+use Throwable;
 
 class TransactionTask extends ConnectDatabase
 {
@@ -37,5 +38,25 @@ class TransactionTask extends ConnectDatabase
     protected function closeConnection(): void
     {
         unset($GLOBALS['sqlite_transactions'][$this->transactionId]);
+    }
+
+    protected function transactionResult(Result $result, PDO|null $pdo): Result
+    {
+        $active = false;
+
+        if ($pdo !== null) {
+            try {
+                $pdo->exec('BEGIN');
+                $pdo->exec('ROLLBACK');
+            } catch (Throwable) {
+                $active = $pdo->inTransaction();
+            }
+        }
+
+        if (! $active) {
+            $this->closeConnection();
+        }
+
+        return $result->withTransactionActive($active);
     }
 }

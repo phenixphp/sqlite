@@ -190,7 +190,9 @@ $statement->close();
 
 ### Transactions
 
-Transactions group multiple SQL operations into a single atomic unit. Explicitly commit or roll back each transaction. SQLite can also roll back a transaction automatically for certain errors; in that case a subsequent rollback can fail because the transaction has already ended.
+Transactions group multiple SQL operations into a single atomic unit. Explicitly commit or roll back each transaction. SQLite can also roll back a transaction automatically for certain errors; check `isActive()` before attempting a rollback after an error.
+
+Nested transactions use savepoints, which must be committed or rolled back in reverse order of creation. Attempting to close an earlier savepoint while a later one is open throws a transaction exception without closing either. Closing the outer transaction invalidates its remaining savepoints.
 
 Each transaction uses its own SQLite connection, even when transactions share a worker. Its configured connection PRAGMAs are applied independently. An abandoned outer transaction is rolled back asynchronously when the event loop runs; explicitly closing transactions is recommended rather than relying on this cleanup.
 
@@ -209,7 +211,9 @@ try {
 
     $transaction->commit();
 } catch (\Throwable $e) {
-    $transaction->rollback();
+    if ($transaction->isActive()) {
+        $transaction->rollback();
+    }
 
     throw $e;
 }
@@ -230,7 +234,9 @@ try {
 
     $transaction->commit();
 } catch (\Throwable $e) {
-    $transaction->rollback();
+    if ($transaction->isActive()) {
+        $transaction->rollback();
+    }
 
     throw $e;
 }

@@ -141,6 +141,8 @@ class ConnectionProcessor implements SqlTransientResource
         /** @var Result $taskResult */
         $taskResult = $execution->await();
 
+        $this->observeTransactionResult($taskResult);
+
         if ($taskResult->failed()) {
             $deferred = new DeferredFuture();
             $deferred->error(new Error($taskResult->message() ?? "Failed to begin transaction"));
@@ -169,6 +171,8 @@ class ConnectionProcessor implements SqlTransientResource
 
         /** @var Result $taskResult */
         $taskResult = $execution->await();
+
+        $this->observeTransactionResult($taskResult);
 
         if ($taskResult->failed()) {
             $deferred = new DeferredFuture();
@@ -199,6 +203,8 @@ class ConnectionProcessor implements SqlTransientResource
 
         /** @var Result $taskResult */
         $taskResult = $execution->await();
+
+        $this->observeTransactionResult($taskResult);
 
         if ($taskResult->failed()) {
             $deferred = new DeferredFuture();
@@ -293,6 +299,8 @@ class ConnectionProcessor implements SqlTransientResource
         /** @var Result $taskResult */
         $taskResult = $execution->await();
 
+        $this->observeTransactionResult($taskResult);
+
         if ($taskResult->failed()) {
             $deferred = new DeferredFuture();
             $deferred->error(new Error($taskResult->message() ?? 'Query execution failed'));
@@ -322,5 +330,10 @@ class ConnectionProcessor implements SqlTransientResource
     protected function throwConnectionException(): never
     {
         throw new ConnectionFailureException('The connection has been closed');
+    }
+
+    protected function observeTransactionResult(Result $result): void
+    {
+        // TransactionConnectionProcessor overrides this hook to track transaction state.
     }
 }

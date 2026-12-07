@@ -72,6 +72,8 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
         $this->processor->query("SAVEPOINT {$savepointId}")->await();
 
+        $this->processor->pushSavepoint($savepointId);
+
         return new self(
             $this->processor,
             $this->isolation,
@@ -88,7 +90,9 @@ class SqliteConnectionTransaction implements SqliteTransaction
         }
 
         if ($this->savepointId !== null) {
+            $this->processor->assertCurrentSavepoint($this->savepointId);
             $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
+            $this->processor->popSavepoint();
         } else {
             $this->processor->commitTransaction()->await();
         }
@@ -108,8 +112,10 @@ class SqliteConnectionTransaction implements SqliteTransaction
         }
 
         if ($this->savepointId !== null) {
+            $this->processor->assertCurrentSavepoint($this->savepointId);
             $this->processor->query("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
             $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
+            $this->processor->popSavepoint();
         } else {
             try {
                 $this->processor->rollbackTransaction()->await();
@@ -131,7 +137,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function isActive(): bool
     {
-        return $this->active && ($this->parent === null || $this->parent->isActive());
+        return $this->active && $this->processor->isTransactionActive() && ($this->parent === null || $this->parent->isActive());
     }
 
     public function getTransactionIsolation(): SqlTransactionIsolation
@@ -183,7 +189,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function __destruct()
     {
-        if (! $this->active || $this->savepointId !== null) {
+        if (! $this->isActive() || $this->savepointId !== null) {
             return;
         }
 

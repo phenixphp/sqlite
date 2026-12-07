@@ -8,6 +8,8 @@ final class Result
 {
     protected bool $status;
 
+    private bool|null $transactionActive = null;
+
     private function __construct(
         protected mixed $output = null,
         protected string|null $message = null,
@@ -34,6 +36,18 @@ final class Result
     public function failed(): bool
     {
         return ! $this->isSuccess();
+    }
+
+    public function withTransactionActive(bool $active): self
+    {
+        $this->transactionActive = $active;
+
+        return $this;
+    }
+
+    public function transactionActive(): bool|null
+    {
+        return $this->transactionActive;
     }
 
     public static function success(mixed $output = null, string|null $message = null): static

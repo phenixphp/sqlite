@@ -9,6 +9,7 @@ use Amp\Sql\SqlTransactionIsolationLevel;
 use Error;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\Internal\SqliteConnectionTransaction;
+use Phenix\Sqlite\Internal\Tasks\ExecuteTransactionQuery;
 use Phenix\Sqlite\SqliteConnection;
 use ReflectionClass;
 use Tests\TestCase;
@@ -36,13 +37,102 @@ class TransactionTest extends TestCase
             $this->assertStringContainsString('UNIQUE constraint failed', $exception->getMessage());
         }
 
+        $this->assertFalse($transaction->isActive());
+
+    }
+
+    /** @test */
+    public function it_deactivates_a_transaction_after_a_prepared_statement_rolls_it_back(): void
+    {
+        $this->connection->query('CREATE TABLE unique_values (value TEXT UNIQUE ON CONFLICT ROLLBACK)');
+        $this->connection->query("INSERT INTO unique_values VALUES ('one')");
+        $transaction = $this->connection->beginTransaction();
+        $nested = $transaction->beginTransaction();
+
         try {
-            $transaction->rollback();
+            $nested->execute('INSERT INTO unique_values VALUES (?)', ['one']);
+
+            $this->fail('Expected a constraint violation');
         } catch (Error $exception) {
-            $this->assertStringContainsString('transaction', strtolower($exception->getMessage()));
+            $this->assertStringContainsString('UNIQUE constraint failed', $exception->getMessage());
         }
 
         $this->assertFalse($transaction->isActive());
+        $this->assertFalse($nested->isActive());
+    }
+
+    /** @test */
+    public function it_deactivates_a_transaction_when_commit_discovers_an_automatic_rollback(): void
+    {
+        $this->connection->query('CREATE TABLE unique_values (value TEXT UNIQUE ON CONFLICT ROLLBACK)');
+        $this->connection->query("INSERT INTO unique_values VALUES ('one')");
+
+        $transaction = $this->connection->beginTransaction();
+        $processor = (new ReflectionClass($transaction))->getProperty('processor')->getValue($transaction);
+        $reflection = new ReflectionClass($processor);
+        $worker = $reflection->getProperty('worker')->getValue($processor);
+        $id = $reflection->getProperty('transactionId')->getValue($processor);
+        $result = $worker->submit(new ExecuteTransactionQuery(
+            $this->connection->getConfig(),
+            "INSERT INTO unique_values VALUES ('one')",
+            $id,
+        ))->await();
+
+        $this->assertTrue($result->failed());
+        $this->assertTrue($transaction->isActive());
+
+        try {
+            $transaction->commit();
+
+            $this->fail('Expected commit to fail');
+        } catch (Error $exception) {
+            $this->assertNotEmpty($exception->getMessage());
+        }
+
+        $this->assertFalse($transaction->isActive());
+    }
+
+    /**
+     * @test
+     * @dataProvider savepointCloseOperations
+     */
+    public function it_rejects_closing_savepoints_out_of_order(string $operation): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $first = $outer->beginTransaction();
+        $second = $outer->beginTransaction();
+
+        $callbacks = 0;
+
+        $first->onCommit(function () use (&$callbacks) { $callbacks++; });
+        $first->onRollback(function () use (&$callbacks) { $callbacks++; });
+        $second->query("INSERT INTO users (name, email) VALUES ('Second', 'second@example.com')");
+
+        try {
+            $first->$operation();
+
+            $this->fail('Expected out-of-order savepoint close to fail');
+        } catch (SqliteTransactionException $exception) {
+            $this->assertStringContainsString('order', $exception->getMessage());
+        }
+
+        $this->assertTrue($first->isActive());
+        $this->assertTrue($second->isActive());
+        $this->assertSame(0, $callbacks);
+
+        $second->commit();
+        $first->$operation();
+        $outer->commit();
+
+        $count = $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count'];
+
+        $this->assertSame($operation === 'commit' ? 1 : 0, $count);
+        $this->assertSame(1, $callbacks);
+    }
+
+    public static function savepointCloseOperations(): array
+    {
+        return [['commit'], ['rollback']];
     }
 
     /** @test */
