@@ -104,8 +104,12 @@ class TransactionTest extends TestCase
 
         $callbacks = 0;
 
-        $first->onCommit(function () use (&$callbacks) { $callbacks++; });
-        $first->onRollback(function () use (&$callbacks) { $callbacks++; });
+        $first->onCommit(function () use (&$callbacks) {
+            $callbacks++;
+        });
+        $first->onRollback(function () use (&$callbacks) {
+            $callbacks++;
+        });
         $second->query("INSERT INTO users (name, email) VALUES ('Second', 'second@example.com')");
 
         try {

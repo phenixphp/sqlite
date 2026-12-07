@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Phenix\Sqlite\Internal;
 
 use Amp\Future;
+use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\Internal\Tasks\ExecuteTransactionQuery;
 use Phenix\Sqlite\Internal\Tasks\Result;
-use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 
 class TransactionConnectionProcessor extends ConnectionProcessor
 {
