@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use Amp\DeferredFuture;
+use Amp\Future;
 use Amp\Sql\SqlTransactionIsolationLevel;
 use Error;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\Internal\SqliteConnectionTransaction;
 use Phenix\Sqlite\Internal\Tasks\ExecuteTransactionQuery;
+use Phenix\Sqlite\Internal\TransactionConnectionProcessor;
 use Phenix\Sqlite\SqliteConnection;
 use ReflectionClass;
 use Tests\TestCase;
@@ -20,6 +22,196 @@ use function Amp\delay;
 class TransactionTest extends TestCase
 {
     private SqliteConnection $connection;
+
+    /** @test */
+    public function it_rejects_queries_while_savepoint_rollback_is_between_sql_steps(): void
+    {
+        $processor = new class ($this->connection->getConfig()) extends TransactionConnectionProcessor {
+            public DeferredFuture $rolledBack;
+            public DeferredFuture $resume;
+
+            public function __construct($config)
+            {
+                parent::__construct($config);
+                $this->rolledBack = new DeferredFuture();
+                $this->resume = new DeferredFuture();
+            }
+
+            public function queryTransactionControl(string $query): Future
+            {
+                $result = parent::queryTransactionControl($query);
+
+                if (str_starts_with($query, 'ROLLBACK TO SAVEPOINT')) {
+                    $this->rolledBack->complete();
+                    $this->resume->getFuture()->await();
+                }
+
+                return $result;
+            }
+        };
+
+        $processor->beginTransaction()->await();
+        $outer = new SqliteConnectionTransaction($processor, SqlTransactionIsolationLevel::Committed);
+        $outer->query("INSERT INTO users (name, email) VALUES ('Before', 'before@example.com')");
+        $first = $outer->beginTransaction();
+        $child = $first->beginTransaction();
+        $sibling = $outer->beginTransaction();
+        $statement = $child->prepare("INSERT INTO users (name, email) VALUES ('Late', 'late@example.com')");
+        $rollback = async(fn () => $first->rollback());
+        $processor->rolledBack->getFuture()->await();
+
+        try {
+            $worker = (new ReflectionClass($processor))->getProperty('worker')->getValue($processor);
+            $other = new TransactionConnectionProcessor($this->connection->getConfig(), $worker);
+            $other->beginTransaction()->await();
+
+            $this->assertSame(1, $other->query('SELECT 1 AS value')->await()->fetchRow()['value']);
+
+            $other->rollbackTransaction()->await();
+
+            $queries = [
+                fn () => $outer->query("INSERT INTO users (name, email) VALUES ('Late', 'late@example.com')"),
+                fn () => $sibling->execute("INSERT INTO users (name, email) VALUES (?, ?)", ['Late', 'late@example.com']),
+                fn () => $statement->execute(),
+            ];
+
+            foreach ($queries as $query) {
+                try {
+                    $query();
+
+                    $this->fail('Expected query to be rejected during rollback');
+                } catch (SqliteTransactionException $exception) {
+                    $this->assertStringContainsString('progress', $exception->getMessage());
+                }
+            }
+        } finally {
+            $processor->resume->complete();
+            $rollback->await();
+        }
+
+        $this->assertFalse($child->isActive());
+        $this->assertFalse($sibling->isActive());
+
+        $outer->commit();
+
+        $this->assertSame(1, $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count']);
+
+        unset($statement, $sibling, $child, $first, $outer, $processor, $other, $worker, $rollback, $this->connection);
+    }
+
+    /**
+     * @test
+     * @dataProvider rollbackFailureSteps
+     */
+    public function it_reconciles_savepoints_when_a_rollback_step_fails(string $step): void
+    {
+        $processor = new class ($this->connection->getConfig()) extends TransactionConnectionProcessor {
+            public string|null $failOn = null;
+
+            public function queryTransactionControl(string $query): Future
+            {
+                if ($this->failOn !== null && str_starts_with($query, $this->failOn)) {
+                    throw new Error('Injected rollback failure');
+                }
+
+                return parent::queryTransactionControl($query);
+            }
+        };
+
+        $processor->beginTransaction()->await();
+        $outer = new SqliteConnectionTransaction($processor, SqlTransactionIsolationLevel::Committed);
+        $parent = $outer->beginTransaction();
+        $child = $parent->beginTransaction();
+        $callbacks = 0;
+
+        $parent->onRollback(function () use (&$callbacks): void {
+            $callbacks++;
+        });
+
+        $processor->failOn = $step;
+
+        try {
+            $parent->rollback();
+            $this->fail('Expected rollback to fail');
+        } catch (Error $exception) {
+            $this->assertSame('Injected rollback failure', $exception->getMessage());
+        }
+
+        $this->assertTrue($parent->isActive());
+        $this->assertSame($step === 'ROLLBACK TO', $child->isActive());
+        $this->assertSame(0, $callbacks);
+        $this->assertSame(1, $outer->query('SELECT 1 AS value')->fetchRow()['value']);
+
+        $processor->failOn = null;
+        $parent->rollback();
+
+        $this->assertFalse($child->isActive());
+        $this->assertSame(1, $callbacks);
+
+        $outer->rollback();
+
+        unset($child, $parent, $outer, $processor, $this->connection);
+    }
+
+    public static function rollbackFailureSteps(): array
+    {
+        return [['ROLLBACK TO'], ['RELEASE']];
+    }
+
+    /** @test */
+    public function it_drains_admitted_queries_before_starting_savepoint_rollback(): void
+    {
+        $processor = new class ($this->connection->getConfig()) extends TransactionConnectionProcessor {
+            public DeferredFuture $queryCompleted;
+            public DeferredFuture $resumeQuery;
+            public DeferredFuture $rollbackStarted;
+
+            public function __construct($config)
+            {
+                parent::__construct($config);
+                $this->queryCompleted = new DeferredFuture();
+                $this->resumeQuery = new DeferredFuture();
+                $this->rollbackStarted = new DeferredFuture();
+            }
+
+            public function queryTransactionControl(string $query): Future
+            {
+                $result = parent::queryTransactionControl($query);
+
+                if (str_starts_with($query, 'INSERT')) {
+                    $this->queryCompleted->complete();
+                    $this->resumeQuery->getFuture()->await();
+                }
+
+                return $result;
+            }
+
+            public function beginSavepointRollback(): void
+            {
+                $this->rollbackStarted->complete();
+                parent::beginSavepointRollback();
+            }
+        };
+
+        $processor->beginTransaction()->await();
+        $outer = new SqliteConnectionTransaction($processor, SqlTransactionIsolationLevel::Committed);
+        $nested = $outer->beginTransaction();
+        $query = async(fn () => $nested->query("INSERT INTO users (name, email) VALUES ('Pending', 'pending@example.com')"));
+        $processor->queryCompleted->getFuture()->await();
+        $rollback = async(fn () => $nested->rollback());
+        $processor->rollbackStarted->getFuture()->await();
+
+        $this->assertFalse($rollback->isComplete());
+
+        $processor->resumeQuery->complete();
+        $query->await();
+        $rollback->await();
+        $outer->commit();
+
+        $this->assertSame(0, $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count']);
+
+        unset($query, $rollback, $nested, $outer, $processor, $this->connection);
+    }
 
     /** @test */
     public function it_forbids_cloning_an_active_transaction(): void

@@ -198,6 +198,8 @@ Use the transaction API instead of transaction-control SQL (`BEGIN`, `COMMIT`, `
 
 Creating or closing transactions concurrently on the same transaction is not supported: overlapping operations throw a transaction exception before issuing SQL.
 
+While a savepoint rollback is in progress, new queries and prepared-statement executions on that transaction are rejected. Queries already in progress finish before the rollback starts; independent transactions are unaffected.
+
 Each transaction uses its own SQLite connection, even when transactions share a worker. Its configured connection PRAGMAs are applied independently. An abandoned outer transaction is rolled back asynchronously when the event loop runs; explicitly closing transactions is recommended rather than relying on this cleanup.
 
 #### Basic Transaction

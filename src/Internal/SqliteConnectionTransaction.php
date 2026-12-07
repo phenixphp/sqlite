@@ -127,9 +127,11 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
         try {
             if ($this->savepointId !== null) {
+                $this->processor->beginSavepointRollback();
                 $this->processor->queryTransactionControl("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->discardSavepointsAfter($this->savepointId);
                 $this->processor->queryTransactionControl("RELEASE SAVEPOINT {$this->savepointId}")->await();
-                $this->processor->discardSavepointsFrom($this->savepointId);
+                $this->processor->popSavepoint($this->savepointId);
             } else {
                 try {
                     $this->processor->rollbackTransaction()->await();
@@ -140,6 +142,9 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
             $this->active = false;
         } finally {
+            if ($this->savepointId !== null) {
+                $this->processor->endSavepointRollback();
+            }
             $this->processor->endTransactionOperation();
         }
 
