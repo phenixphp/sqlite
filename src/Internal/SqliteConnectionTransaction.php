@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Phenix\Sqlite\Internal;
 
-use Amp\Sql\SqlTransactionIsolation;
 use Amp\ForbidCloning;
+use Amp\Sql\SqlTransactionIsolation;
 use Closure;
 use Phenix\Sqlite\Contracts\SqliteResult;
 use Phenix\Sqlite\Contracts\SqliteStatement;
