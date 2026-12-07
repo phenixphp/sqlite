@@ -139,6 +139,89 @@ class TransactionTest extends TestCase
         return [['commit'], ['rollback']];
     }
 
+    /**
+     * @test
+     * @dataProvider savepointCloseOperations
+     */
+    public function it_keeps_the_savepoint_stack_consistent_when_creation_and_closure_overlap(string $operation): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $first = $outer->beginTransaction();
+
+        $creation = async(fn () => $outer->beginTransaction());
+        $closure = async(function () use ($first, $operation): bool {
+            try {
+                $first->$operation();
+
+                return true;
+            } catch (SqliteTransactionException) {
+                return false;
+            }
+        });
+
+        $second = $creation->await();
+        $closed = $closure->await();
+
+        $this->assertFalse($closed);
+        $this->assertTrue($first->isActive());
+        $this->assertTrue($second->isActive());
+
+        $second->commit();
+        $first->$operation();
+        $outer->rollback();
+        unset($second, $first, $outer, $creation, $closure, $this->connection);
+    }
+
+    /**
+     * @test
+     * @dataProvider savepointCloseOperations
+     */
+    public function it_rejects_creation_while_a_savepoint_is_closing(string $operation): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $first = $outer->beginTransaction();
+        $closure = async(fn () => $first->$operation());
+        $creation = async(function () use ($outer): bool {
+            try {
+                $outer->beginTransaction();
+
+                return true;
+            } catch (SqliteTransactionException) {
+                return false;
+            }
+        });
+
+        $closure->await();
+        $this->assertFalse($creation->await());
+        $this->assertFalse($first->isActive());
+        $next = $outer->beginTransaction();
+        $next->commit();
+        $outer->rollback();
+        unset($next, $first, $outer, $creation, $closure, $this->connection);
+    }
+
+    /** @test */
+    public function it_rejects_closing_the_outer_transaction_while_a_savepoint_is_opening(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $creation = async(fn () => $outer->beginTransaction());
+        $closure = async(function () use ($outer): bool {
+            try {
+                $outer->close();
+
+                return true;
+            } catch (SqliteTransactionException) {
+                return false;
+            }
+        });
+
+        $nested = $creation->await();
+        $this->assertFalse($closure->await());
+        $nested->commit();
+        $outer->rollback();
+        unset($nested, $outer, $creation, $closure, $this->connection);
+    }
+
     /** @test */
     public function it_rolls_back_an_abandoned_transaction(): void
     {

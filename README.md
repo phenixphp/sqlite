@@ -194,6 +194,8 @@ Transactions group multiple SQL operations into a single atomic unit. Explicitly
 
 Nested transactions use savepoints, which must be committed or rolled back in reverse order of creation. Attempting to close an earlier savepoint while a later one is open throws a transaction exception without closing either. Closing the outer transaction invalidates its remaining savepoints.
 
+Creating or closing transactions concurrently on the same transaction is not supported: overlapping operations throw a transaction exception before issuing SQL.
+
 Each transaction uses its own SQLite connection, even when transactions share a worker. Its configured connection PRAGMAs are applied independently. An abandoned outer transaction is rolled back asynchronously when the event loop runs; explicitly closing transactions is recommended rather than relying on this cleanup.
 
 #### Basic Transaction

@@ -13,6 +13,8 @@ class TransactionConnectionProcessor extends ConnectionProcessor
 {
     private bool $transactionActive = true;
 
+    private bool $transactionOperationPending = false;
+
     /** @var list<string> */
     private array $savePoints = [];
 
@@ -28,9 +30,24 @@ class TransactionConnectionProcessor extends ConnectionProcessor
         }
     }
 
-    public function popSavepoint(): void
+    public function popSavepoint(string $id): void
     {
+        $this->assertCurrentSavepoint($id);
         array_pop($this->savePoints);
+    }
+
+    public function beginTransactionOperation(): void
+    {
+        if ($this->transactionOperationPending) {
+            throw new SqliteTransactionException('Another transaction operation is already in progress');
+        }
+
+        $this->transactionOperationPending = true;
+    }
+
+    public function endTransactionOperation(): void
+    {
+        $this->transactionOperationPending = false;
     }
 
     public function isTransactionActive(): bool

@@ -68,19 +68,23 @@ class SqliteConnectionTransaction implements SqliteTransaction
             $this->throwTransactionException();
         }
 
-        $savepointId = 'sp_' . uniqid();
+        $this->processor->beginTransactionOperation();
 
-        $this->processor->query("SAVEPOINT {$savepointId}")->await();
+        try {
+            $savepointId = 'sp_' . uniqid();
+            $this->processor->query("SAVEPOINT {$savepointId}")->await();
+            $this->processor->pushSavepoint($savepointId);
 
-        $this->processor->pushSavepoint($savepointId);
-
-        return new self(
-            $this->processor,
-            $this->isolation,
-            $this->release,
-            $savepointId,
-            $this,
-        );
+            return new self(
+                $this->processor,
+                $this->isolation,
+                $this->release,
+                $savepointId,
+                $this,
+            );
+        } finally {
+            $this->processor->endTransactionOperation();
+        }
     }
 
     public function commit(): void
@@ -89,15 +93,22 @@ class SqliteConnectionTransaction implements SqliteTransaction
             $this->throwTransactionException();
         }
 
-        if ($this->savepointId !== null) {
-            $this->processor->assertCurrentSavepoint($this->savepointId);
-            $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
-            $this->processor->popSavepoint();
-        } else {
-            $this->processor->commitTransaction()->await();
+        $this->processor->beginTransactionOperation();
+
+        try {
+            if ($this->savepointId !== null) {
+                $this->processor->assertCurrentSavepoint($this->savepointId);
+                $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->popSavepoint($this->savepointId);
+            } else {
+                $this->processor->commitTransaction()->await();
+            }
+
+            $this->active = false;
+        } finally {
+            $this->processor->endTransactionOperation();
         }
 
-        $this->active = false;
         ($this->release)();
 
         foreach ($this->onCommitCallbacks as $callback) {
@@ -111,21 +122,28 @@ class SqliteConnectionTransaction implements SqliteTransaction
             $this->throwTransactionException();
         }
 
-        if ($this->savepointId !== null) {
-            $this->processor->assertCurrentSavepoint($this->savepointId);
-            $this->processor->query("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
-            $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
-            $this->processor->popSavepoint();
-        } else {
-            try {
-                $this->processor->rollbackTransaction()->await();
-            } finally {
-                $this->active = false;
-                ($this->release)();
+        $this->processor->beginTransactionOperation();
+
+        try {
+            if ($this->savepointId !== null) {
+                $this->processor->assertCurrentSavepoint($this->savepointId);
+                $this->processor->query("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->popSavepoint($this->savepointId);
+            } else {
+                try {
+                    $this->processor->rollbackTransaction()->await();
+                } finally {
+                    $this->active = false;
+                    ($this->release)();
+                }
             }
+
+            $this->active = false;
+        } finally {
+            $this->processor->endTransactionOperation();
         }
 
-        $this->active = false;
         if ($this->savepointId !== null) {
             ($this->release)();
         }
