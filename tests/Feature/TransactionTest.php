@@ -22,6 +22,142 @@ class TransactionTest extends TestCase
     private SqliteConnection $connection;
 
     /** @test */
+    public function it_forbids_cloning_an_active_transaction(): void
+    {
+        $transaction = $this->connection->beginTransaction();
+        $transaction->query("INSERT INTO users (name, email) VALUES ('Original', 'original@example.com')");
+
+        try {
+            clone $transaction;
+
+            $this->fail('Expected cloning to fail');
+        } catch (Error $exception) {
+            $this->assertStringContainsString('clone', strtolower($exception->getMessage()));
+        }
+
+        $this->assertTrue($transaction->isActive());
+
+        $transaction->commit();
+
+        $this->assertSame(1, $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count']);
+
+        unset($transaction, $this->connection);
+    }
+
+    /** @test */
+    public function ending_a_transaction_does_not_release_another_operations_barrier(): void
+    {
+        $transaction = $this->connection->beginTransaction();
+        $busy = new DeferredFuture();
+        $property = (new ReflectionClass($this->connection))->getProperty('busy');
+        $property->setValue($this->connection, $busy);
+        $transaction->commit();
+
+        $this->assertSame($busy, $property->getValue($this->connection));
+
+        $busy->complete();
+        $property->setValue($this->connection, null);
+
+        unset($transaction, $this->connection);
+    }
+
+    /** @test */
+    public function rollback_of_a_savepoint_invalidates_later_savepoints(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $outer->query("INSERT INTO users (name, email) VALUES ('Before', 'before@example.com')");
+        $first = $outer->beginTransaction();
+        $first->query("INSERT INTO users (name, email) VALUES ('After', 'after@example.com')");
+        $second = $outer->beginTransaction();
+        $statement = $second->prepare('SELECT 1');
+        $first->rollback();
+
+        $this->assertFalse($first->isActive());
+        $this->assertFalse($second->isActive());
+        $this->assertTrue($statement->isClosed());
+
+        $outer->commit();
+
+        $this->assertSame(1, $this->connection->query('SELECT COUNT(*) AS count FROM users')->fetchRow()['count']);
+
+        unset($statement, $second, $first, $outer, $this->connection);
+    }
+
+    /** @test */
+    public function rollback_of_parent_recovers_from_an_abandoned_savepoint(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $outer->query("INSERT INTO users (name, email) VALUES ('Before', 'before@example.com')");
+        $parent = $outer->beginTransaction();
+        $parent->query("INSERT INTO users (name, email) VALUES ('Discarded', 'discarded@example.com')");
+        $child = $parent->beginTransaction();
+
+        unset($child);
+
+        $parent->rollback();
+        $outer->commit();
+
+        $this->assertSame('Before', $this->connection->query('SELECT name FROM users')->fetchRow()['name']);
+
+        unset($parent, $outer, $this->connection);
+    }
+
+    /** @test */
+    public function statement_is_closed_when_its_transaction_is_abandoned(): void
+    {
+        $transaction = $this->connection->beginTransaction();
+        $statement = $transaction->prepare('SELECT 1');
+
+        unset($transaction);
+        delay(0.1);
+
+        $this->assertTrue($statement->isClosed());
+
+        try {
+            $statement->execute();
+
+            $this->fail('Expected a closed statement');
+        } catch (Error $exception) {
+            $this->assertStringContainsString('closed', $exception->getMessage());
+        }
+
+        unset($statement, $this->connection);
+    }
+
+    /** @test */
+    public function it_rejects_direct_transaction_control_without_rejecting_sql_literals(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $nested = $outer->beginTransaction();
+        $id = $nested->getSavepointIdentifier();
+
+        foreach ([" /* comment */ RELEASE SAVEPOINT {$id}", "-- comment\nROLLBACK TO {$id}", " ; SAVEPOINT manual"] as $sql) {
+            try {
+                $outer->query($sql);
+
+                $this->fail('Expected transaction control SQL to be rejected');
+            } catch (SqliteTransactionException $exception) {
+                $this->assertStringContainsString('transaction', strtolower($exception->getMessage()));
+            }
+        }
+
+        try {
+            $outer->execute("RELEASE {$id}");
+
+            $this->fail('Expected prepared transaction control SQL to be rejected');
+        } catch (SqliteTransactionException $exception) {
+            $this->assertStringContainsString('transaction', strtolower($exception->getMessage()));
+        }
+
+        $this->assertSame('RELEASE SAVEPOINT', $outer->query("SELECT 'RELEASE SAVEPOINT' AS value")->fetchRow()['value']);
+
+        $nested->commit();
+        $outer->rollback();
+
+        unset($nested, $outer, $this->connection);
+    }
+
+    /** @test */
     public function it_deactivates_a_transaction_when_sqlite_has_already_rolled_it_back(): void
     {
         $this->connection->query('CREATE TABLE unique_values (value TEXT UNIQUE ON CONFLICT ROLLBACK)');
@@ -92,12 +228,10 @@ class TransactionTest extends TestCase
         $this->assertFalse($transaction->isActive());
     }
 
-    /**
-     * @test
-     * @dataProvider savepointCloseOperations
-     */
-    public function it_rejects_closing_savepoints_out_of_order(string $operation): void
+    /** @test */
+    public function it_rejects_committing_savepoints_out_of_order(): void
     {
+        $operation = 'commit';
         $outer = $this->connection->beginTransaction();
         $first = $outer->beginTransaction();
         $second = $outer->beginTransaction();

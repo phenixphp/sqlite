@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phenix\Sqlite\Internal;
 
 use Amp\Sql\SqlTransactionIsolation;
+use Amp\ForbidCloning;
 use Closure;
 use Phenix\Sqlite\Contracts\SqliteResult;
 use Phenix\Sqlite\Contracts\SqliteStatement;
@@ -12,9 +13,12 @@ use Phenix\Sqlite\Contracts\SqliteTransaction;
 use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Revolt\EventLoop;
 use Throwable;
+use WeakReference;
 
 class SqliteConnectionTransaction implements SqliteTransaction
 {
+    use ForbidCloning;
+
     private bool $active = true;
 
     /** @var list<Closure():void> */
@@ -26,7 +30,6 @@ class SqliteConnectionTransaction implements SqliteTransaction
     public function __construct(
         private readonly TransactionConnectionProcessor $processor,
         private readonly SqlTransactionIsolation $isolation,
-        private readonly Closure $release,
         private readonly string|null $savepointId = null,
         private readonly self|null $parent = null,
     ) {
@@ -52,6 +55,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
             sql: $sql,
             parameterCount: $this->processor->countParameters($sql),
             columnDefinitions: [],
+            transaction: WeakReference::create($this),
         );
     }
 
@@ -72,13 +76,12 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
         try {
             $savepointId = 'sp_' . uniqid();
-            $this->processor->query("SAVEPOINT {$savepointId}")->await();
+            $this->processor->queryTransactionControl("SAVEPOINT {$savepointId}")->await();
             $this->processor->pushSavepoint($savepointId);
 
             return new self(
                 $this->processor,
                 $this->isolation,
-                $this->release,
                 $savepointId,
                 $this,
             );
@@ -98,7 +101,7 @@ class SqliteConnectionTransaction implements SqliteTransaction
         try {
             if ($this->savepointId !== null) {
                 $this->processor->assertCurrentSavepoint($this->savepointId);
-                $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->queryTransactionControl("RELEASE SAVEPOINT {$this->savepointId}")->await();
                 $this->processor->popSavepoint($this->savepointId);
             } else {
                 $this->processor->commitTransaction()->await();
@@ -108,8 +111,6 @@ class SqliteConnectionTransaction implements SqliteTransaction
         } finally {
             $this->processor->endTransactionOperation();
         }
-
-        ($this->release)();
 
         foreach ($this->onCommitCallbacks as $callback) {
             $callback();
@@ -126,26 +127,20 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
         try {
             if ($this->savepointId !== null) {
-                $this->processor->assertCurrentSavepoint($this->savepointId);
-                $this->processor->query("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
-                $this->processor->query("RELEASE SAVEPOINT {$this->savepointId}")->await();
-                $this->processor->popSavepoint($this->savepointId);
+                $this->processor->queryTransactionControl("ROLLBACK TO SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->queryTransactionControl("RELEASE SAVEPOINT {$this->savepointId}")->await();
+                $this->processor->discardSavepointsFrom($this->savepointId);
             } else {
                 try {
                     $this->processor->rollbackTransaction()->await();
                 } finally {
                     $this->active = false;
-                    ($this->release)();
                 }
             }
 
             $this->active = false;
         } finally {
             $this->processor->endTransactionOperation();
-        }
-
-        if ($this->savepointId !== null) {
-            ($this->release)();
         }
 
         foreach ($this->onRollbackCallbacks as $callback) {
@@ -155,7 +150,10 @@ class SqliteConnectionTransaction implements SqliteTransaction
 
     public function isActive(): bool
     {
-        return $this->active && $this->processor->isTransactionActive() && ($this->parent === null || $this->parent->isActive());
+        return $this->active
+            && $this->processor->isTransactionActive()
+            && ($this->savepointId === null || $this->processor->hasSavepoint($this->savepointId))
+            && ($this->parent === null || $this->parent->isActive());
     }
 
     public function getTransactionIsolation(): SqlTransactionIsolation

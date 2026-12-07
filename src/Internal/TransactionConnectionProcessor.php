@@ -9,6 +9,10 @@ use Phenix\Sqlite\Internal\Exceptions\SqliteTransactionException;
 use Phenix\Sqlite\Internal\Tasks\ExecuteTransactionQuery;
 use Phenix\Sqlite\Internal\Tasks\Result;
 
+use function array_search;
+use function array_slice;
+use function in_array;
+
 class TransactionConnectionProcessor extends ConnectionProcessor
 {
     private bool $transactionActive = true;
@@ -34,6 +38,22 @@ class TransactionConnectionProcessor extends ConnectionProcessor
     {
         $this->assertCurrentSavepoint($id);
         array_pop($this->savePoints);
+    }
+
+    public function hasSavepoint(string $id): bool
+    {
+        return in_array($id, $this->savePoints, true);
+    }
+
+    public function discardSavepointsFrom(string $id): void
+    {
+        $index = array_search($id, $this->savePoints, true);
+
+        if ($index === false) {
+            throw new SqliteTransactionException('Savepoint is not active');
+        }
+
+        $this->savePoints = array_slice($this->savePoints, 0, $index);
     }
 
     public function beginTransactionOperation(): void
@@ -67,11 +87,28 @@ class TransactionConnectionProcessor extends ConnectionProcessor
      */
     public function query(string $query): Future
     {
+        $this->assertUserSql($query);
+
+        return $this->queryTransactionControl($query);
+    }
+
+    public function queryTransactionControl(string $query): Future
+    {
         return $this->executeQuery(new ExecuteTransactionQuery($this->config, $query, $this->transactionId));
     }
 
     public function execute(string $sql, array $params = []): Future
     {
+        $this->assertUserSql($sql);
+
         return $this->executeQuery(new Tasks\ExecuteTransactionStatement($this->config, $sql, $params, $this->transactionId));
+    }
+
+    private function assertUserSql(string $sql): void
+    {
+        // PDO SQLite executes only the first statement in query() and prepare().
+        if (preg_match('~\A(?:[\s;]|\xEF\xBB\xBF|--[^\r\n]*(?:\r\n|\r|\n|$)|/\*.*?\*/)*(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b~is', $sql)) {
+            throw new SqliteTransactionException('Transaction control SQL must use the transaction API');
+        }
     }
 }

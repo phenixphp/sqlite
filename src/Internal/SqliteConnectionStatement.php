@@ -10,6 +10,7 @@ use Phenix\Sqlite\Contracts\SqliteResult;
 use Phenix\Sqlite\Contracts\SqliteStatement;
 use Phenix\Sqlite\Internal\Exceptions\SqliteException;
 use Phenix\Sqlite\SqliteColumnDefinition;
+use WeakReference;
 
 use function is_int;
 use function is_string;
@@ -30,6 +31,7 @@ class SqliteConnectionStatement implements SqliteStatement
         private readonly string $sql,
         private readonly int $parameterCount,
         private readonly array $columnDefinitions,
+        private readonly WeakReference|null $transaction = null,
     ) {
         $this->bindings = [];
         $this->lastUsedAt = time();
@@ -38,7 +40,7 @@ class SqliteConnectionStatement implements SqliteStatement
 
     public function execute(array $params = []): SqliteResult
     {
-        if ($this->closed) {
+        if ($this->isClosed()) {
             throw new Error('Statement is closed');
         }
 
@@ -100,7 +102,7 @@ class SqliteConnectionStatement implements SqliteStatement
 
     public function isClosed(): bool
     {
-        return $this->closed;
+        return $this->closed || ($this->transaction !== null && ! ($this->transaction->get()?->isActive() ?? false));
     }
 
     public function close(): void

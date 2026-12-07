@@ -192,7 +192,9 @@ $statement->close();
 
 Transactions group multiple SQL operations into a single atomic unit. Explicitly commit or roll back each transaction. SQLite can also roll back a transaction automatically for certain errors; check `isActive()` before attempting a rollback after an error.
 
-Nested transactions use savepoints, which must be committed or rolled back in reverse order of creation. Attempting to close an earlier savepoint while a later one is open throws a transaction exception without closing either. Closing the outer transaction invalidates its remaining savepoints.
+Nested transactions use savepoints. Committing an earlier savepoint while a later one is open throws a transaction exception without closing either. Rolling back an earlier savepoint also rolls back and invalidates all later savepoints; only the explicitly rolled-back transaction's callbacks are invoked. Closing the outer transaction invalidates its remaining savepoints.
+
+Use the transaction API instead of transaction-control SQL (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, or `RELEASE`) on a managed transaction. Statements prepared from a transaction become closed when that transaction ends or is discarded.
 
 Creating or closing transactions concurrently on the same transaction is not supported: overlapping operations throw a transaction exception before issuing SQL.
 
