@@ -107,7 +107,13 @@ class TransactionConnectionProcessor extends ConnectionProcessor
     private function assertUserSql(string $sql): void
     {
         // PDO SQLite executes only the first statement in query() and prepare().
-        if (preg_match('~\A(?:[\s;]|\xEF\xBB\xBF|--[^\r\n]*(?:\r\n|\r|\n|$)|/\*.*?\*/)*(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b~is', $sql)) {
+        $result = preg_match('~\A(?:[\s;]|\xEF\xBB\xBF|--[^\n]*\n|/\*.*?\*/)*(?:BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b~is', $sql);
+
+        if ($result === false) {
+            throw new SqliteTransactionException('Failed to validate transaction SQL');
+        }
+
+        if ($result === 1) {
             throw new SqliteTransactionException('Transaction control SQL must use the transaction API');
         }
     }

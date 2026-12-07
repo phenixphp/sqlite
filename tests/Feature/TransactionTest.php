@@ -158,6 +158,32 @@ class TransactionTest extends TestCase
     }
 
     /** @test */
+    public function it_respects_sqlite_line_comments_when_checking_transaction_control(): void
+    {
+        $outer = $this->connection->beginTransaction();
+        $nested = $outer->beginTransaction();
+        $this->assertSame(1, $outer->query("-- comment\rCOMMIT\nSELECT 1 AS value")->fetchRow()['value']);
+        $this->assertSame(1, $outer->execute("-- comment\rRELEASE\nSELECT 1 AS value")->fetchRow()['value']);
+
+        foreach (['BEGIN', 'CoMmIt', 'END', 'rollback', 'SAVEPOINT test', 'RELEASE test'] as $sql) {
+            foreach (["\xEF\xBB\xBF ; /* comment */ {$sql}", "-- comment\r\n{$sql}"] as $input) {
+                foreach (['query', 'execute'] as $method) {
+                    try {
+                        $outer->$method($input);
+                        $this->fail("Expected transaction control to be rejected: {$sql}");
+                    } catch (SqliteTransactionException $exception) {
+                        $this->assertStringContainsString('transaction', strtolower($exception->getMessage()));
+                    }
+                }
+            }
+        }
+
+        $nested->commit();
+        $outer->rollback();
+        unset($nested, $outer, $this->connection);
+    }
+
+    /** @test */
     public function it_deactivates_a_transaction_when_sqlite_has_already_rolled_it_back(): void
     {
         $this->connection->query('CREATE TABLE unique_values (value TEXT UNIQUE ON CONFLICT ROLLBACK)');
